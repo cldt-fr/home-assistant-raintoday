@@ -1,0 +1,13 @@
+{
+  "domain": "raintoday",
+  "name": "RainToday",
+  "codeowners": ["@cldt-fr"],
+  "config_flow": true,
+  "documentation": "https://github.com/cldt-fr/home-assistant-raintoday",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/cldt-fr/home-assistant-raintoday/issues",
+  "loggers": ["custom_components.raintoday"],
+  "requirements": [],
+  "version": "0.1.0"
+}

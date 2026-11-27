@@ -1,0 +1,64 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "RainToday",
+        "description": "Minute-by-minute rain nowcast from MeteoGroup radar. Pick the location to monitor.",
+        "data": {
+          "name": "Name",
+          "location": "Location",
+          "weather_search": "City for weather forecast (optional)"
+        },
+        "data_description": {
+          "weather_search": "Type a city name to also create a weather entity with forecasts. Leave empty for rain only."
+        }
+      },
+      "weather_location": {
+        "title": "Weather forecast location",
+        "description": "{count} matching location(s). Select the one to use for the weather entity.",
+        "data": {
+          "location_id": "Location"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to the RainToday service.",
+      "outside_coverage": "This location is outside RainToday radar coverage."
+    },
+    "abort": {
+      "already_configured": "This location is already configured."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "precipitation_intensity": {
+        "name": "Precipitation intensity"
+      },
+      "max_precipitation_intensity": {
+        "name": "Max precipitation intensity next hour"
+      },
+      "minutes_until_rain": {
+        "name": "Minutes until rain"
+      },
+      "rain_start": {
+        "name": "Rain start"
+      },
+      "rain_end": {
+        "name": "Rain end"
+      }
+    },
+    "binary_sensor": {
+      "raining": {
+        "name": "Raining"
+      },
+      "rain_expected": {
+        "name": "Rain expected next hour"
+      }
+    },
+    "camera": {
+      "radar": {
+        "name": "Radar"
+      }
+    }
+  }
+}

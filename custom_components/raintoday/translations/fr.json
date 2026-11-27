@@ -1,0 +1,64 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "RainToday",
+        "description": "Prévision de pluie minute par minute issue du radar MeteoGroup. Choisissez le lieu à surveiller.",
+        "data": {
+          "name": "Nom",
+          "location": "Emplacement",
+          "weather_search": "Ville pour les prévisions météo (facultatif)"
+        },
+        "data_description": {
+          "weather_search": "Saisissez un nom de ville pour créer aussi une entité météo avec prévisions. Laissez vide pour la pluie seule."
+        }
+      },
+      "weather_location": {
+        "title": "Lieu des prévisions météo",
+        "description": "{count} lieu(x) trouvé(s). Choisissez celui à utiliser pour l'entité météo.",
+        "data": {
+          "location_id": "Lieu"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Impossible de joindre le service RainToday.",
+      "outside_coverage": "Ce lieu n'est pas couvert par les radars RainToday."
+    },
+    "abort": {
+      "already_configured": "Ce lieu est déjà configuré."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "precipitation_intensity": {
+        "name": "Intensité des précipitations"
+      },
+      "max_precipitation_intensity": {
+        "name": "Intensité max dans l'heure"
+      },
+      "minutes_until_rain": {
+        "name": "Minutes avant la pluie"
+      },
+      "rain_start": {
+        "name": "Début de la pluie"
+      },
+      "rain_end": {
+        "name": "Fin de la pluie"
+      }
+    },
+    "binary_sensor": {
+      "raining": {
+        "name": "Il pleut"
+      },
+      "rain_expected": {
+        "name": "Pluie prévue dans l'heure"
+      }
+    },
+    "camera": {
+      "radar": {
+        "name": "Radar"
+      }
+    }
+  }
+}
