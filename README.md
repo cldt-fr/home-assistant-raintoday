@@ -65,7 +65,7 @@ Edit a dashboard → **Add card** → search for **RainToday**, then pick your p
 
 - Plain-language headline: *Rain in 12 min*, *Raining now · moderate, until 09:40*, *No rain in the next hour*
 - Minute-by-minute chart for the next hour, colored by intensity. Hover or drag on it to read any minute.
-- Interactive radar map: zoom and pan over an OpenStreetMap basemap, with a timeline (last hour observed + next hour forecast) and a play button. Hovering the nowcast chart moves the radar to that time.
+- Interactive radar map: zoom and pan over an OpenStreetMap basemap, with a smooth, cross-faded timeline (last hour observed + next hour forecast) and a play button. Hovering the nowcast chart moves the radar to that time.
 - Current weather with a 5-day forecast
 - The radar camera and weather entity from the same location are detected automatically
 - Follows your theme (light / dark), English and French, visual editor included

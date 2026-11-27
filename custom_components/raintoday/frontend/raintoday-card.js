@@ -6,7 +6,7 @@
  * Vanilla web component, no build step, no dependencies.
  */
 
-const CARD_VERSION = "0.4.1";
+const CARD_VERSION = "0.5.0";
 
 const I18N = {
   en: {
@@ -592,7 +592,7 @@ class RadarViewer {
         <button class="rv-play" type="button"></button>
         <div class="rv-track">
           <div class="rv-zone"></div>
-          <input class="rv-range" type="range" min="0" max="0" step="1" value="0">
+          <input class="rv-range" type="range" min="0" max="0" step="any" value="0">
           <div class="rv-ticks"></div>
         </div>
       </div>`;
@@ -602,7 +602,13 @@ class RadarViewer {
     this.playBtn = this.host.querySelector(".rv-play");
     this.range.addEventListener("input", () => {
       this.pause();
-      this.show(Number(this.range.value));
+      this.setPosition(Number(this.range.value));
+    });
+    this.range.addEventListener("pointerdown", () => (this.dragging = true));
+    // Snap to the nearest real radar image when the slider is released.
+    this.range.addEventListener("change", () => {
+      this.dragging = false;
+      this.setPosition(Math.round(Number(this.range.value)));
     });
     this.playBtn.addEventListener("click", () => (this.playing ? this.pause() : this.play()));
   }
@@ -672,8 +678,10 @@ class RadarViewer {
     this.frames = data.frames.map((f) => ({ ...f, time: new Date(f.time) }));
     this.lastObserved = Math.max(0, this.frames.map((f) => f.forecast).lastIndexOf(false));
     this._renderTimeline();
-    if (!this.playing && !this.previewing) this.show(this.lastObserved);
-    else this.show(Math.min(this.index, this.frames.length - 1));
+    this.visible = new Set();
+    for (const layer of this.layers.values()) layer.setOpacity(0);
+    if (!this.playing && !this.previewing) this.setPosition(this.lastObserved);
+    else this.setPosition(Math.min(this.position ?? this.lastObserved, this.frames.length - 1));
   }
 
   _renderTimeline() {
@@ -695,58 +703,99 @@ class RadarViewer {
   }
 
   show(i) {
-    if (!this.frames.length || i < 0) return;
-    i = Math.max(0, Math.min(i, this.frames.length - 1));
-    const prev = this.frames[this.index];
-    if (prev && this.index !== i) this.layers.get(prev.path)?.setOpacity(0);
-    const frame = this.frames[i];
-    this.layers.get(frame.path)?.setOpacity(1);
-    this.index = i;
-    this.range.value = String(i);
+    this.setPosition(i);
+  }
+
+  /**
+   * Continuous position on the timeline (e.g. 3.4 = 40% between frames 3 and 4).
+   * Two consecutive frames are cross-faded; both stay fully visible around the midpoint
+   * so the rain never dims while blending.
+   */
+  setPosition(pos) {
+    const n = this.frames.length;
+    if (!n) return;
+    pos = Math.max(0, Math.min(pos, n - 1));
+    const i0 = Math.floor(pos);
+    const i1 = Math.min(i0 + 1, n - 1);
+    const f = pos - i0;
+    const next = new Map([[this.frames[i0].path, i1 === i0 ? 1 : Math.min(1, 2 * (1 - f))]]);
+    if (i1 !== i0) next.set(this.frames[i1].path, Math.min(1, 2 * f));
+    for (const path of this.visible ?? []) if (!next.has(path)) this.layers.get(path)?.setOpacity(0);
+    for (const [path, opacity] of next) this.layers.get(path)?.setOpacity(opacity);
+    this.visible = new Set(next.keys());
+
+    this.position = pos;
+    this.index = Math.round(pos);
+    if (!this.dragging) this.range.value = String(pos);
+    const a = this.frames[i0];
+    const b = this.frames[i1];
+    const time = new Date(a.time.getTime() + (b.time - a.time) * f);
+    const forecast = (f < 0.5 ? a : b).forecast;
     const hass = this.hass;
-    this.badge.textContent = `${fmtTime(hass, frame.time)} · ${t(hass, frame.forecast ? "predicted" : "observed")}`;
-    this.badge.classList.toggle("is-forecast", frame.forecast);
+    const label = `${fmtTime(hass, time)} · ${t(hass, forecast ? "predicted" : "observed")}`;
+    if (label !== this._badgeLabel) {
+      this._badgeLabel = label;
+      this.badge.textContent = label;
+      this.badge.classList.toggle("is-forecast", forecast);
+    }
   }
 
   play() {
-    if (!this.frames.length) return;
+    const n = this.frames.length;
+    if (!n) return;
     this.playing = true;
     this._renderPlay();
-    if (this.index >= this.frames.length - 1) this.show(0);
+    if ((this.position ?? 0) >= n - 1) this.setPosition(0);
+    const FRAMES_PER_SECOND = 3;
+    const HOLD_MS = 1200;
+    let last = performance.now();
     let hold = 0;
-    clearInterval(this.timer);
-    this.timer = setInterval(() => {
-      if (this.index >= this.frames.length - 1) {
-        if (++hold < 3) return;
-        hold = 0;
-        this.show(0);
+    cancelAnimationFrame(this.raf);
+    const step = (now) => {
+      if (!this.playing) return;
+      const dt = Math.min(100, now - last);
+      last = now;
+      const end = this.frames.length - 1;
+      if (this.position >= end) {
+        hold += dt;
+        if (hold >= HOLD_MS) {
+          hold = 0;
+          this.setPosition(0);
+        }
       } else {
-        this.show(this.index + 1);
+        this.setPosition(Math.min(end, this.position + (dt / 1000) * FRAMES_PER_SECOND));
       }
-    }, 550);
+      this.raf = requestAnimationFrame(step);
+    };
+    this.raf = requestAnimationFrame(step);
   }
 
   pause() {
     this.playing = false;
-    clearInterval(this.timer);
+    cancelAnimationFrame(this.raf);
     this._renderPlay();
+  }
+
+  _positionAt(time) {
+    const frames = this.frames;
+    if (time <= frames[0].time) return 0;
+    for (let i = 0; i < frames.length - 1; i++) {
+      if (time <= frames[i + 1].time) return i + (time - frames[i].time) / (frames[i + 1].time - frames[i].time);
+    }
+    return frames.length - 1;
   }
 
   preview(time) {
     if (!this.frames.length || this.playing) return;
-    if (!this.previewing) this.before = this.index;
+    if (!this.previewing) this.before = this.position;
     this.previewing = true;
-    let best = 0;
-    for (let i = 1; i < this.frames.length; i++) {
-      if (Math.abs(this.frames[i].time - time) < Math.abs(this.frames[best].time - time)) best = i;
-    }
-    this.show(best);
+    this.setPosition(this._positionAt(time));
   }
 
   endPreview() {
     if (!this.previewing) return;
     this.previewing = false;
-    if (!this.playing) this.show(this.before ?? this.lastObserved);
+    if (!this.playing) this.setPosition(this.before ?? this.lastObserved);
   }
 
   _renderPlay() {
@@ -943,7 +992,7 @@ const STYLES = `
   .rv-map { height: 320px; background: var(--rt-surface); font-family: inherit; }
   .rv-tiles { filter: grayscale(.85) brightness(1.03) contrast(.92); }
   .rviewer.dark .rv-tiles { filter: grayscale(1) invert(1) brightness(.9) contrast(.85); }
-  .rv-radar { opacity: 0; transition: opacity .25s ease; image-rendering: auto; }
+  .rv-radar { opacity: 0; image-rendering: auto; will-change: opacity; }
   .rv-badge, .rv-legend {
     position: absolute; z-index: 500; pointer-events: none;
     background: color-mix(in srgb, var(--card-background-color, #fff) 82%, transparent); backdrop-filter: blur(8px);
