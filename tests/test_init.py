@@ -89,3 +89,18 @@ async def test_camera_image(hass: HomeAssistant, mock_api) -> None:
     )
     image = await async_get_image(hass, camera_id)
     assert image.content.startswith(b"\xff\xd8")
+
+
+async def test_card_registered(hass: HomeAssistant, mock_api) -> None:
+    """The card is served and added to the frontend when frontend/http are loaded."""
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from homeassistant.setup import async_setup_component
+
+    hass.http = MagicMock(async_register_static_paths=AsyncMock())
+    hass.config.components.add("frontend")
+    with patch("homeassistant.components.frontend.add_extra_js_url") as add_js:
+        assert await async_setup_component(hass, DOMAIN, {})
+    add_js.assert_called_once()
+    assert add_js.call_args.args[1].startswith("/raintoday_static/raintoday-card.js?v=")
+    hass.http.async_register_static_paths.assert_awaited_once()

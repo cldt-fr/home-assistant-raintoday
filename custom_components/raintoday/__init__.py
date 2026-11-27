@@ -2,19 +2,45 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.typing import ConfigType
 
 from .api import RainTodayClient, RainTodayError, pick_radar_product
-from .const import CONF_AREA_ID, CONF_COUNTRY_CODE, CONF_LOCATION_ID
+from .const import CARD_FILENAME, CARD_URL_BASE, CONF_AREA_ID, CONF_COUNTRY_CODE, CONF_LOCATION_ID, DOMAIN
 from .coordinator import RainCoordinator, RainTodayConfigEntry, RainTodayRuntimeData, WeatherCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.CAMERA, Platform.SENSOR, Platform.WEATHER]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Serve the dashboard card and register it in the frontend."""
+    await _async_register_card(hass)
+    return True
+
+
+async def _async_register_card(hass: HomeAssistant) -> None:
+    if hass.http is None or "frontend" not in hass.config.components:
+        return
+    from homeassistant.components.frontend import add_extra_js_url
+    from homeassistant.components.http import StaticPathConfig
+
+    root = Path(__file__).parent
+    version = await hass.async_add_executor_job(lambda: json.loads((root / "manifest.json").read_text())["version"])
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(CARD_URL_BASE, str(root / "frontend"), cache_headers=False)]
+    )
+    add_extra_js_url(hass, f"{CARD_URL_BASE}/{CARD_FILENAME}?v={version}")
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: RainTodayConfigEntry) -> bool:

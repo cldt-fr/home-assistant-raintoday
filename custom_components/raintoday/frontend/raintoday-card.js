@@ -390,7 +390,8 @@ class RainTodayCard extends HTMLElement {
         </button>
         ${
           this._radarOpen && src
-            ? `<div class="radar"><img src="${esc(src)}" alt="${esc(t(this._hass, "radar"))}" loading="lazy" /></div>`
+            ? `<div class="radar"><canvas id="radar-canvas" data-src="${esc(src)}" role="img" aria-label="${esc(t(this._hass, "radar"))}"></canvas>
+                <div class="radar-legend">${LEVELS.map((l) => `<span><i style="background:${l.color}"></i>${esc(levelLabel(this._hass, l.key, true))}</span>`).join("")}</div></div>`
             : ""
         }
       </div>`;
@@ -432,8 +433,60 @@ class RainTodayCard extends HTMLElement {
       </div>`;
   }
 
+  _paintRadar() {
+    const canvas = this.shadowRoot.getElementById("radar-canvas");
+    if (!canvas) return;
+    const src = canvas.dataset.src;
+    const draw = (img) => {
+      canvas.width = img.naturalWidth || img.width;
+      canvas.height = img.naturalHeight || img.height;
+      canvas.getContext("2d").drawImage(img, 0, 0);
+    };
+    const cached = this._radarCache;
+    if (cached && cached.src === src) return draw(cached.image);
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      // Recolor the grayscale radar: black -> transparent, echoes -> intensity palette.
+      const work = document.createElement("canvas");
+      work.width = img.naturalWidth;
+      work.height = img.naturalHeight;
+      const ctx = work.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      try {
+        const data = ctx.getImageData(0, 0, work.width, work.height);
+        const px = data.data;
+        for (let i = 0; i < px.length; i += 4) {
+          const v = (px[i] + px[i + 1] + px[i + 2]) / 3;
+          if (v < 28) {
+            px[i + 3] = 0;
+            continue;
+          }
+          const [r, g, b] = radarColor(v);
+          px[i] = r;
+          px[i + 1] = g;
+          px[i + 2] = b;
+          px[i + 3] = Math.min(255, 120 + v);
+        }
+        ctx.putImageData(data, 0, 0);
+      } catch (_err) {
+        // Cross-origin image without CORS: keep the original rendering.
+      }
+      this._radarCache = { src, image: work };
+      draw(work);
+    };
+    img.onerror = () => {
+      if (!img.crossOrigin) return;
+      img.removeAttribute("crossorigin");
+      img.crossOrigin = null;
+      img.src = src;
+    };
+    img.src = src;
+  }
+
   _bind(nowcast) {
     const root = this.shadowRoot;
+    this._paintRadar();
     root.getElementById("radar-toggle")?.addEventListener("click", () => {
       this._radarOpen = !this._radarOpen;
       this._render();
@@ -474,6 +527,26 @@ class RainTodayCard extends HTMLElement {
     chart.addEventListener("pointerleave", hide);
     chart.addEventListener("pointerup", (ev) => ev.pointerType !== "mouse" && setTimeout(hide, 1200));
   }
+}
+
+const RADAR_STOPS = [
+  [28, [125, 196, 250]],
+  [90, [59, 130, 246]],
+  [150, [124, 58, 237]],
+  [210, [219, 39, 119]],
+  [255, [250, 204, 21]],
+];
+
+function radarColor(v) {
+  for (let i = 1; i < RADAR_STOPS.length; i++) {
+    const [v1, c1] = RADAR_STOPS[i];
+    const [v0, c0] = RADAR_STOPS[i - 1];
+    if (v <= v1) {
+      const f = (v - v0) / (v1 - v0);
+      return [0, 1, 2].map((k) => Math.round(c0[k] + (c1[k] - c0[k]) * f));
+    }
+  }
+  return RADAR_STOPS[RADAR_STOPS.length - 1][1];
 }
 
 function heroIcon(state) {
@@ -549,7 +622,7 @@ const STYLES = `
   .sub { font-size: 14px; color: var(--rt-muted); margin-top: 2px; font-variant-numeric: tabular-nums; min-height: 1.2em; }
 
   /* chart */
-  .chart-wrap { display: flex; flex-direction: column; gap: 6px; }
+  .chart-wrap { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
   .chart {
     position: relative; height: 112px; touch-action: pan-y; cursor: crosshair;
     border-bottom: 1px solid var(--rt-line);
@@ -611,8 +684,20 @@ const STYLES = `
     transform: rotate(45deg) translateY(-2px); transition: transform .25s; margin: 0 4px;
   }
   .chev.open { transform: rotate(-135deg) translateY(-2px); }
-  .radar { border-radius: 14px; overflow: hidden; background: var(--rt-surface); animation: reveal .35s ease; }
-  .radar img { display: block; width: 100%; height: auto; }
+  .radar {
+    position: relative; border-radius: 14px; overflow: hidden; animation: reveal .35s ease;
+    background:
+      radial-gradient(circle, color-mix(in srgb, var(--rt-text) 9%, transparent) 1px, transparent 1.2px) 0 0 / 14px 14px,
+      var(--rt-surface);
+  }
+  .radar canvas { display: block; width: 100%; height: auto; }
+  .radar-legend {
+    position: absolute; left: 10px; bottom: 10px; display: flex; gap: 10px; padding: 5px 10px; border-radius: 999px;
+    font-size: 11px; font-weight: 500; color: var(--rt-text);
+    background: color-mix(in srgb, var(--card-background-color, #fff) 80%, transparent); backdrop-filter: blur(8px);
+  }
+  .radar-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .radar-legend i { width: 8px; height: 8px; border-radius: 50%; }
   @keyframes reveal { from { opacity: 0; transform: translateY(-4px) } to { opacity: 1; transform: none } }
 
   /* weather */

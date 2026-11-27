@@ -1,7 +1,7 @@
 # RainToday for Home Assistant
 
 [![Validate](https://github.com/cldt-fr/home-assistant-raintoday/actions/workflows/validate.yml/badge.svg)](https://github.com/cldt-fr/home-assistant-raintoday/actions/workflows/validate.yml)
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/docs/faq/custom_repositories)
+[![Marketplace](https://img.shields.io/badge/Home%20Assistant-Marketplace-41BDF5.svg)](#installation)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
 **Unofficial** Home Assistant integration for the data behind the **RainToday** app (MeteoGroup / WeatherPro):
@@ -21,17 +21,24 @@ No account or API key required.
 | Rain expected next hour | `binary_sensor` | `on` if rain is expected within the nowcast. |
 | Radar | `camera` | Latest radar observation for the country (FR, DE, UK/IE, NL, CH). |
 | Weather | `weather` | *Optional.* Current conditions plus daily and 3-hourly forecasts. |
+| RainToday card | dashboard | Bundled card: nowcast chart, radar and forecast. See [Dashboard card](#dashboard-card). |
 
 The nowcast is refreshed every 5 minutes (radar cadence). Its values are re-evaluated every minute, so "minutes until rain" counts down between refreshes.
 The weather forecast is refreshed every 30 minutes.
 
 ## Installation
 
-### HACS (recommended)
+### Marketplace (Home Assistant 2026.11+)
 
-1. In HACS, open the menu ⋮ → **Custom repositories**.
-2. Add `https://github.com/cldt-fr/home-assistant-raintoday` with category **Integration**.
-3. Install **RainToday** and restart Home Assistant.
+1. Go to **Settings → Marketplace**.
+2. Open the menu ⋮ → **Custom repositories**, add `https://github.com/cldt-fr/home-assistant-raintoday` with type **Integration**.
+   (Adding a custom repository requires connecting a GitHub account once.)
+3. Search for **RainToday**, select **Install**.
+4. Go to **Settings → Devices & services → Add integration → RainToday**. No restart is needed for a first install.
+
+### HACS (Home Assistant before 2026.11)
+
+HACS → ⋮ → **Custom repositories** → add the repository URL with category **Integration**, install **RainToday**, then restart Home Assistant.
 
 ### Manual
 
@@ -46,6 +53,31 @@ Copy `custom_components/raintoday` into your `config/custom_components/` folder 
    Leave it empty to only get the rain nowcast.
 
 You can add the integration several times for different locations.
+
+## Dashboard card
+
+The integration ships its own card and registers it automatically: there is no resource to add.
+Edit a dashboard → **Add card** → search for **RainToday**, then pick your precipitation intensity sensor.
+
+![RainToday card](docs/card.png)
+
+- Plain-language headline: *Rain in 12 min*, *Raining now · moderate, until 09:40*, *No rain in the next hour*
+- Minute-by-minute chart for the next hour, colored by intensity. Hover or drag on it to read any minute.
+- Collapsible radar image and current weather with a 5-day forecast
+- The radar camera and weather entity from the same location are detected automatically
+- Follows your theme (light / dark), English and French, visual editor included
+
+```yaml
+type: custom:raintoday-card
+entity: sensor.home_precipitation_intensity
+# all optional
+name: Home
+show_radar: true        # radar section (camera auto-detected)
+radar_open: false       # expand the radar by default
+camera: camera.home_radar
+weather: weather.home   # auto-detected when the weather entity exists
+forecast_days: 5        # 0 hides the weather row
+```
 
 ## Examples
 

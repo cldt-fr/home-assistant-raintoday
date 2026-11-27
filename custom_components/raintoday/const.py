@@ -31,3 +31,6 @@ COUNTRY_CODES: Final = {
     "LU": "352",
     "AT": "43",
 }
+
+CARD_URL_BASE: Final = "/raintoday_static"
+CARD_FILENAME: Final = "raintoday-card.js"
