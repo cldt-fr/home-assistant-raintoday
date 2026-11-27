@@ -6,11 +6,15 @@ import logging
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_LATITUDE, CONF_LOCATION, CONF_LONGITUDE, CONF_NAME
+from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     LocationSelector,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -24,9 +28,13 @@ from .const import (
     CONF_COUNTRY_CODE,
     CONF_LOCATION_ID,
     CONF_LOCATION_NAME,
+    CONF_RADAR_ZOOM,
     CONF_WEATHER_SEARCH,
     COUNTRY_CODES,
+    DEFAULT_RADAR_ZOOM,
     DOMAIN,
+    MAX_RADAR_ZOOM,
+    MIN_RADAR_ZOOM,
     NO_WEATHER,
 )
 
@@ -37,6 +45,11 @@ class RainTodayConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for RainToday."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> RainTodayOptionsFlow:
+        return RainTodayOptionsFlow()
 
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
@@ -125,3 +138,24 @@ class RainTodayConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def _create(self) -> ConfigFlowResult:
         return self.async_create_entry(title=self._title, data=self._data)
+
+
+class RainTodayOptionsFlow(OptionsFlow):
+    """Options: radar map zoom."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(data={CONF_RADAR_ZOOM: int(user_input[CONF_RADAR_ZOOM])})
+        current = self.config_entry.options.get(CONF_RADAR_ZOOM, DEFAULT_RADAR_ZOOM)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_RADAR_ZOOM, default=current): NumberSelector(
+                        NumberSelectorConfig(
+                            min=MIN_RADAR_ZOOM, max=MAX_RADAR_ZOOM, step=1, mode=NumberSelectorMode.SLIDER
+                        )
+                    )
+                }
+            ),
+        )

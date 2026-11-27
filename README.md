@@ -54,6 +54,8 @@ Copy `custom_components/raintoday` into your `config/custom_components/` folder 
 
 You can add the integration several times for different locations.
 
+**Options** (integration → *Configure*): radar map zoom, from 5 (whole country) to 11 (neighbourhood). Default: 9, about 150 km around the location.
+
 ## Dashboard card
 
 The integration ships its own card and registers it automatically: there is no resource to add.

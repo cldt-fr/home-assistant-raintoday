@@ -34,3 +34,8 @@ COUNTRY_CODES: Final = {
 
 CARD_URL_BASE: Final = "/raintoday_static"
 CARD_FILENAME: Final = "raintoday-card.js"
+
+CONF_RADAR_ZOOM: Final = "radar_zoom"
+DEFAULT_RADAR_ZOOM: Final = 9
+MIN_RADAR_ZOOM: Final = 5
+MAX_RADAR_ZOOM: Final = 11

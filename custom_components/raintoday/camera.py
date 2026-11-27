@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 from homeassistant.components.camera import Camera
@@ -13,7 +14,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .api import RadarFrame, RadarProduct, RainTodayClient, RainTodayError
-from .const import ATTRIBUTION, RADAR_FRAMES_TTL
+from .const import ATTRIBUTION, CONF_RADAR_ZOOM, DEFAULT_RADAR_ZOOM, RADAR_FRAMES_TTL
 from .coordinator import RainTodayConfigEntry
 from .entity import device_info
 from .radar_map import RadarMapRenderer, supports
@@ -45,6 +46,7 @@ class RadarCamera(Camera):
         self._product = product
         self._latitude = float(entry.data[CONF_LATITUDE])
         self._longitude = float(entry.data[CONF_LONGITUDE])
+        self._zoom = int(entry.options.get(CONF_RADAR_ZOOM, DEFAULT_RADAR_ZOOM))
         self._attr_unique_id = f"{entry.entry_id}_radar"
         self._attr_device_info = device_info(entry)
         self._frames: list[RadarFrame] = []
@@ -71,7 +73,7 @@ class RadarCamera(Camera):
             _LOGGER.debug("Map rendering not available for %s, using the raw radar image", self._product.id)
             return None
         renderer = await self.hass.async_add_executor_job(
-            RadarMapRenderer, self._product, self._latitude, self._longitude
+            partial(RadarMapRenderer, self._product, self._latitude, self._longitude, zoom=self._zoom)
         )
         tiles = []
         for tile in renderer.tiles():
@@ -110,6 +112,7 @@ class RadarCamera(Camera):
             "product": self._product.id,
             "description": self._product.description,
             "map": self._renderer is not None,
+            "zoom": self._zoom,
         }
         if self._frame is not None:
             attrs["radar_time"] = self._frame.time.isoformat()

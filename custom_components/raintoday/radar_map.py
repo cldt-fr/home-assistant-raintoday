@@ -41,7 +41,7 @@ def _palette() -> np.ndarray:
                 f = (v - v0) / (v1 - v0)
                 lut[v, :3] = [round(a + (b - a) * f) for a, b in zip(c0, c1, strict=True)]
                 break
-        lut[v, 3] = min(235, 150 + v // 2)
+        lut[v, 3] = min(205, 105 + v // 2)
     return lut
 
 
@@ -165,9 +165,9 @@ class RadarMapRenderer:
         latitude: float,
         longitude: float,
         *,
-        zoom: int = 7,
-        width: int = 640,
-        height: int = 480,
+        zoom: int = 9,
+        width: int = 800,
+        height: int = 600,
     ) -> None:
         self.product = product
         self.latitude = latitude
@@ -179,22 +179,31 @@ class RadarMapRenderer:
         self.origin_x = cx - width / 2
         self.origin_y = cy - height / 2
         self._base: Image.Image | None = None
-        self._index, self._valid = self._sampling_grid()
+        self._grid = self._sampling_grid()
 
     # -- geometry -------------------------------------------------------------
 
-    def _sampling_grid(self) -> tuple[np.ndarray, np.ndarray]:
+    def _sampling_grid(self) -> tuple[np.ndarray, ...]:
+        """Bilinear sampling grid: 4 radar indices + weights per output pixel."""
         proj = PolarStereographic.from_proj4(self.product.proj4)
         xs = self.origin_x + np.arange(self.width) + 0.5
         ys = self.origin_y + np.arange(self.height) + 0.5
         wx, wy = np.meshgrid(xs, ys)
         lat, lon = world_to_lonlat(wx, wy, self.zoom)
         px, py = proj.forward(lat, lon)
-        col = np.floor((px - self.product.offset_x) / self.product.pixel_width_m).astype(np.int64)
-        row = np.floor((self.product.offset_y - py) / self.product.pixel_height_m).astype(np.int64)
-        valid = (col >= 0) & (col < self.product.width) & (row >= 0) & (row < self.product.height)
-        index = np.where(valid, row * self.product.width + col, 0)
-        return index, valid
+        w, h = self.product.width, self.product.height
+        colf = (px - self.product.offset_x) / self.product.pixel_width_m - 0.5
+        rowf = (self.product.offset_y - py) / self.product.pixel_height_m - 0.5
+        valid = (colf >= -0.5) & (colf < w - 0.5) & (rowf >= -0.5) & (rowf < h - 0.5)
+        c0 = np.floor(colf)
+        r0 = np.floor(rowf)
+        fx = (colf - c0).astype(np.float32)
+        fy = (rowf - r0).astype(np.float32)
+        c0 = np.clip(c0, 0, w - 1).astype(np.int64)
+        r0 = np.clip(r0, 0, h - 1).astype(np.int64)
+        c1 = np.clip(c0 + 1, 0, w - 1)
+        r1 = np.clip(r0 + 1, 0, h - 1)
+        return (r0 * w + c0, r0 * w + c1, r1 * w + c0, r1 * w + c1, fx, fy, valid)
 
     def tiles(self) -> list[TileRequest]:
         """Basemap tiles needed to cover the output image."""
@@ -241,8 +250,12 @@ class RadarMapRenderer:
             radar = np.asarray(
                 Image.fromarray(radar).resize((self.product.width, self.product.height), Image.Resampling.NEAREST)
             )
-        values = radar.reshape(-1)[self._index]
-        values = np.where(self._valid, values, 0).astype(np.uint8)
+        i00, i01, i10, i11, fx, fy, valid = self._grid
+        flat = radar.reshape(-1).astype(np.float32)
+        top = flat[i00] * (1 - fx) + flat[i01] * fx
+        bottom = flat[i10] * (1 - fx) + flat[i11] * fx
+        values = np.where(valid, top * (1 - fy) + bottom * fy, 0)
+        values = np.clip(np.rint(values), 0, 255).astype(np.uint8)
         overlay = Image.fromarray(LUT[values], "RGBA")
 
         base = self._base or Image.new("RGB", (self.width, self.height), (236, 238, 241))

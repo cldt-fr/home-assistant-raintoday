@@ -86,3 +86,26 @@ async def test_already_configured(hass: HomeAssistant, mock_api) -> None:
         )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+async def test_options_flow_zoom(hass: HomeAssistant, mock_api) -> None:
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.raintoday.const import CONF_RADAR_ZOOM
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Home",
+        data={**PARIS, CONF_AREA_ID: "UWZFR4916", "country_code": "33"},
+        unique_id="x",
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {CONF_RADAR_ZOOM: 10})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options[CONF_RADAR_ZOOM] == 10

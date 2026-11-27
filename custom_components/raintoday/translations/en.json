@@ -60,5 +60,18 @@
         "name": "Radar"
       }
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "RainToday options",
+        "data": {
+          "radar_zoom": "Radar map zoom"
+        },
+        "data_description": {
+          "radar_zoom": "5 shows a whole country, 9 about 150 km around you, 11 your neighbourhood."
+        }
+      }
+    }
   }
 }
