@@ -6,7 +6,7 @@
  * Vanilla web component, no build step, no dependencies.
  */
 
-const CARD_VERSION = "0.1.1";
+const CARD_VERSION = "0.2.0";
 
 const I18N = {
   en: {
@@ -390,7 +390,7 @@ class RainTodayCard extends HTMLElement {
         </button>
         ${
           this._radarOpen && src
-            ? `<div class="radar"><canvas id="radar-canvas" data-src="${esc(src)}" role="img" aria-label="${esc(t(this._hass, "radar"))}"></canvas>
+            ? `<div class="radar ${cam.attributes.map ? "is-map" : ""}"><canvas id="radar-canvas" data-src="${esc(src)}" data-map="${cam.attributes.map ? "1" : ""}" role="img" aria-label="${esc(t(this._hass, "radar"))}"></canvas>
                 <div class="radar-legend">${LEVELS.map((l) => `<span><i style="background:${l.color}"></i>${esc(levelLabel(this._hass, l.key, true))}</span>`).join("")}</div></div>`
             : ""
         }
@@ -444,6 +444,15 @@ class RainTodayCard extends HTMLElement {
     };
     const cached = this._radarCache;
     if (cached && cached.src === src) return draw(cached.image);
+    if (canvas.dataset.map) {
+      const plain = new Image();
+      plain.onload = () => {
+        this._radarCache = { src, image: plain };
+        draw(plain);
+      };
+      plain.src = src;
+      return;
+    }
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
@@ -691,6 +700,7 @@ const STYLES = `
       var(--rt-surface);
   }
   .radar canvas { display: block; width: 100%; height: auto; }
+  .radar.is-map .radar-legend { bottom: auto; top: 10px; }
   .radar-legend {
     position: absolute; left: 10px; bottom: 10px; display: flex; gap: 10px; padding: 5px 10px; border-radius: 999px;
     font-size: 11px; font-weight: 500; color: var(--rt-text);

@@ -1,4 +1,4 @@
-"""Radar camera for RainToday."""
+"""Radar camera for RainToday: latest radar frame rendered on a map around the location."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from homeassistant.components.camera import Camera
+from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
@@ -15,6 +16,7 @@ from .api import RadarFrame, RadarProduct, RainTodayClient, RainTodayError
 from .const import ATTRIBUTION, RADAR_FRAMES_TTL
 from .coordinator import RainTodayConfigEntry
 from .entity import device_info
+from .radar_map import RadarMapRenderer, supports
 
 _LOGGER = logging.getLogger(__name__)
 PARALLEL_UPDATES = 1
@@ -29,7 +31,7 @@ async def async_setup_entry(
 
 
 class RadarCamera(Camera):
-    """Latest radar observation image."""
+    """Latest radar observation, on a map centered on the configured location."""
 
     _attr_has_entity_name = True
     _attr_translation_key = "radar"
@@ -41,12 +43,16 @@ class RadarCamera(Camera):
         self.content_type = "image/jpeg"
         self._client = client
         self._product = product
+        self._latitude = float(entry.data[CONF_LATITUDE])
+        self._longitude = float(entry.data[CONF_LONGITUDE])
         self._attr_unique_id = f"{entry.entry_id}_radar"
         self._attr_device_info = device_info(entry)
         self._frames: list[RadarFrame] = []
         self._frames_fetched: datetime | None = None
         self._frame: RadarFrame | None = None
         self._image: bytes | None = None
+        self._renderer: RadarMapRenderer | None = None
+        self._map_ready = False
 
     async def _latest_frame(self) -> RadarFrame | None:
         now = dt_util.utcnow()
@@ -56,14 +62,44 @@ class RadarCamera(Camera):
         observed = [f for f in self._frames if not f.is_forecast]
         return (observed or self._frames or [None])[-1]
 
+    async def _ensure_map(self) -> RadarMapRenderer | None:
+        """Build the renderer and download the basemap once."""
+        if self._map_ready:
+            return self._renderer
+        self._map_ready = True
+        if not supports(self._product):
+            _LOGGER.debug("Map rendering not available for %s, using the raw radar image", self._product.id)
+            return None
+        renderer = await self.hass.async_add_executor_job(
+            RadarMapRenderer, self._product, self._latitude, self._longitude
+        )
+        tiles = []
+        for tile in renderer.tiles():
+            try:
+                tiles.append((tile, await self._client.fetch_image(renderer.tile_url(tile))))
+            except RainTodayError as err:
+                _LOGGER.debug("Basemap tile %s failed: %s", tile, err)
+                tiles.append((tile, None))
+        await self.hass.async_add_executor_job(renderer.set_basemap, tiles)
+        self._renderer = renderer
+        return renderer
+
     async def async_camera_image(self, width: int | None = None, height: int | None = None) -> bytes | None:
         try:
             frame = await self._latest_frame()
             if frame is None:
                 return self._image
             if self._frame is None or frame.image_url != self._frame.image_url or self._image is None:
-                self._image = await self._client.fetch_image(frame.image_url)
+                raw = await self._client.fetch_image(frame.image_url)
+                renderer = await self._ensure_map()
+                self._image = raw
+                if renderer is not None:
+                    try:
+                        self._image = await self.hass.async_add_executor_job(renderer.render, raw)
+                    except (OSError, ValueError) as err:
+                        _LOGGER.warning("Could not render the radar map, using the raw image: %s", err)
                 self._frame = frame
+                self.async_write_ha_state()
         except RainTodayError as err:
             _LOGGER.debug("Radar image update failed: %s", err)
         return self._image
@@ -73,6 +109,7 @@ class RadarCamera(Camera):
         attrs: dict[str, Any] = {
             "product": self._product.id,
             "description": self._product.description,
+            "map": self._renderer is not None,
         }
         if self._frame is not None:
             attrs["radar_time"] = self._frame.time.isoformat()

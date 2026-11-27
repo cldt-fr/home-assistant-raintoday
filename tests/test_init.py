@@ -89,6 +89,10 @@ async def test_camera_image(hass: HomeAssistant, mock_api) -> None:
     )
     image = await async_get_image(hass, camera_id)
     assert image.content.startswith(b"\xff\xd8")
+    await hass.async_block_till_done()
+    state = hass.states.get(camera_id)
+    assert state.attributes["map"] is True
+    assert state.attributes["radar_time"]
 
 
 async def test_card_registered(hass: HomeAssistant, mock_api) -> None:

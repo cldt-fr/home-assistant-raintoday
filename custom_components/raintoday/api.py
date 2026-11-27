@@ -193,6 +193,11 @@ class RadarProduct:
     country_codes: list[str]
     width: int
     height: int
+    proj4: str = ""
+    pixel_width_m: float = 0.0
+    pixel_height_m: float = 0.0
+    offset_x: float = 0.0
+    offset_y: float = 0.0
 
     def covers(self, latitude: float, longitude: float) -> bool:
         return self.south <= latitude <= self.north and self.west <= longitude <= self.east
@@ -386,6 +391,11 @@ def parse_radar_products(xml_text: str) -> list[RadarProduct]:
                 country_codes=[c.get("code", "") for c in d.iter("Country")],
                 width=_int(p.get("pixelCountWidth")) or 0,
                 height=_int(p.get("pixelCountHeight")) or 0,
+                proj4=(proj.text or "").strip() if proj is not None else "",
+                pixel_width_m=_num(p.get("geoPixelWidthMeter")) or 0.0,
+                pixel_height_m=_num(p.get("geoPixelHeightMeter")) or 0.0,
+                offset_x=_num(p.get("pixelOffsetX")) or 0.0,
+                offset_y=_num(p.get("pixelOffsetY")) or 0.0,
             )
         )
     return products

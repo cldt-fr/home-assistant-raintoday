@@ -52,5 +52,6 @@ def mock_api(aioclient_mock):
     aioclient_mock.get(re.compile(r"WeatherServiceFeed\.php"), text=load("weather.json"))
     aioclient_mock.get(re.compile(r"MapService\.php"), text=load("parameters.xml"))
     aioclient_mock.get(re.compile(r"images\.xml"), text=load("images.xml"))
-    aioclient_mock.get(re.compile(r"\.jpg"), content=b"\xff\xd8\xff\xe0JPEG")
+    aioclient_mock.get(re.compile(r"\.jpg"), content=(FIXTURES / "radar.jpg").read_bytes())
+    aioclient_mock.get(re.compile(r"tile\.openstreetmap\.org"), content=(FIXTURES / "tile.png").read_bytes())
     return aioclient_mock

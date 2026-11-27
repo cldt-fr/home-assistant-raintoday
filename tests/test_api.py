@@ -18,7 +18,7 @@ from custom_components.raintoday.api import (
 )
 from custom_components.raintoday.weather import condition, relative_humidity
 
-from .conftest import load, rainy_chart
+from .conftest import FIXTURES, load, rainy_chart
 
 START = datetime(2026, 11, 27, 8, 20, tzinfo=UTC)
 
@@ -127,3 +127,25 @@ def test_relative_humidity() -> None:
     assert relative_humidity(10, 10) == 100
     assert 58 < relative_humidity(20, 12) < 62
     assert relative_humidity(None, 1) is None
+
+
+def test_radar_map_projection() -> None:
+    from custom_components.raintoday.radar_map import PolarStereographic, RadarMapRenderer, supports
+
+    products = {p.id: p for p in parse_radar_products(load("parameters.xml"))}
+    fr = products["rad_fr"]
+    assert supports(fr) and supports(products["rad_de"]) and supports(products["rad_nl"])
+    assert not supports(products["rad_uk"]) and not supports(products["rad_ch"])
+
+    # Paris must land inside the French radar grid
+    proj = PolarStereographic.from_proj4(fr.proj4)
+    x, y = proj.forward(48.8566, 2.3522)
+    col = (float(x) - fr.offset_x) / fr.pixel_width_m
+    row = (fr.offset_y - float(y)) / fr.pixel_height_m
+    assert 0 < col < fr.width and 0 < row < fr.height
+
+    renderer = RadarMapRenderer(fr, 48.8566, 2.3522, width=320, height=240)
+    assert renderer.tiles()
+    renderer.set_basemap([(t, None) for t in renderer.tiles()])
+    out = renderer.render((FIXTURES / "radar.jpg").read_bytes())
+    assert out[:2] == b"\xff\xd8"

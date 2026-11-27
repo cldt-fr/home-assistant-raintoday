@@ -19,7 +19,7 @@ No account or API key required.
 | Rain start / Rain end | `sensor` (timestamp) | Start and end of the next (or current) rain episode. |
 | Raining | `binary_sensor` | `on` while it rains at the location. |
 | Rain expected next hour | `binary_sensor` | `on` if rain is expected within the nowcast. |
-| Radar | `camera` | Latest radar observation for the country (FR, DE, UK/IE, NL, CH). |
+| Radar | `camera` | Latest radar observation rendered on a map centered on your location, with a marker (FR, DE, NL). UK/IE and CH radars are shown as the raw radar image. |
 | Weather | `weather` | *Optional.* Current conditions plus daily and 3-hourly forecasts. |
 | RainToday card | dashboard | Bundled card: nowcast chart, radar and forecast. See [Dashboard card](#dashboard-card). |
 
@@ -120,6 +120,7 @@ series:
 ## Notes
 
 - The intensity is MeteoGroup's 0–100 scale, not mm/h.
+- The radar map uses [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles (© OpenStreetMap contributors). The ~10 tiles around your location are downloaded once at startup and kept in memory.
 - The weather feed does not document its wind speed unit; it is exposed as km/h, which matches observed values.
 - The weather condition is derived from the feed's weather code and cloud cover, so it is a best-effort mapping.
 
