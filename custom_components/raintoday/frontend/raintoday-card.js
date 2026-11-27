@@ -6,7 +6,7 @@
  * Vanilla web component, no build step, no dependencies.
  */
 
-const CARD_VERSION = "0.1.0";
+const CARD_VERSION = "0.1.1";
 
 const I18N = {
   en: {
