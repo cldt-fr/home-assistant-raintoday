@@ -11,6 +11,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .api import RadarProduct, RainChart, RainTodayClient, RainTodayError, Weather
 from .const import DOMAIN, RAIN_UPDATE_INTERVAL, WEATHER_UPDATE_INTERVAL
+from .radar import RadarService
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -21,6 +22,7 @@ class RainTodayRuntimeData:
     rain: RainCoordinator
     weather: WeatherCoordinator | None
     radar_product: RadarProduct | None
+    radar: RadarService | None = None
 
 
 type RainTodayConfigEntry = ConfigEntry[RainTodayRuntimeData]

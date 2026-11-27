@@ -108,3 +108,32 @@ async def test_card_registered(hass: HomeAssistant, mock_api) -> None:
     add_js.assert_called_once()
     assert add_js.call_args.args[1].startswith("/raintoday_static/raintoday-card.js?v=")
     hass.http.async_register_static_paths.assert_awaited_once()
+
+
+async def test_radar_endpoints(hass: HomeAssistant, mock_api, hass_client) -> None:
+    """Frames list and per-frame overlays used by the interactive map."""
+    from homeassistant.setup import async_setup_component
+
+    assert await async_setup_component(hass, "http", {})
+    entry = _entry(with_weather=False)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = await hass_client()
+    resp = await client.get(f"/api/raintoday/{entry.entry_id}/frames")
+    assert resp.status == 200
+    data = await resp.json()
+    assert data["product"] == "rad_fr"
+    assert len(data["frames"]) > 10
+    assert any(f["forecast"] for f in data["frames"]) and any(not f["forecast"] for f in data["frames"])
+    (south, west), (north, east) = data["bounds"]
+    assert south < 48.85 < north and west < 2.35 < east
+
+    resp = await client.get(data["frames"][0]["path"])
+    assert resp.status == 200
+    assert resp.headers["Content-Type"] == "image/png"
+    assert (await resp.read()).startswith(b"\x89PNG")
+
+    assert (await client.get(f"/api/raintoday/{entry.entry_id}/overlay/000000000000.png")).status == 404
+    assert (await client.get("/api/raintoday/unknown/frames")).status == 404

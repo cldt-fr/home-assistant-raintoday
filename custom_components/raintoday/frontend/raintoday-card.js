@@ -6,7 +6,7 @@
  * Vanilla web component, no build step, no dependencies.
  */
 
-const CARD_VERSION = "0.3.0";
+const CARD_VERSION = "0.4.0";
 
 const I18N = {
   en: {
@@ -39,6 +39,11 @@ const I18N = {
     show_radar: "Show radar",
     radar_open: "Radar expanded by default",
     forecast_days: "Forecast days",
+    play: "Play",
+    pause: "Pause",
+    observed: "Observed",
+    predicted: "Forecast",
+    map_unavailable: "Interactive map unavailable",
   },
   fr: {
     no_rain: "Pas de pluie dans l'heure",
@@ -69,6 +74,11 @@ const I18N = {
     show_radar: "Afficher le radar",
     radar_open: "Radar déplié par défaut",
     forecast_days: "Jours de prévision",
+    play: "Lecture",
+    pause: "Pause",
+    observed: "Observé",
+    predicted: "Prévision",
+    map_unavailable: "Carte interactive indisponible",
   },
 };
 
@@ -213,7 +223,7 @@ class RainTodayCard extends HTMLElement {
   }
 
   getCardSize() {
-    return 4 + (this._radarOpen ? 4 : 0) + (this._weatherId() ? 2 : 0);
+    return 4 + (this._radarOpen ? 7 : 0) + (this._weatherId() ? 2 : 0);
   }
 
   getGridOptions() {
@@ -227,6 +237,7 @@ class RainTodayCard extends HTMLElement {
 
   disconnectedCallback() {
     clearInterval(this._timer);
+    this._viewer?.pause();
     this._unsubscribe();
   }
 
@@ -389,7 +400,9 @@ class RainTodayCard extends HTMLElement {
           <span class="chev ${this._radarOpen ? "open" : ""}"></span>
         </button>
         ${
-          this._radarOpen && src
+          this._radarOpen && cam.attributes.frames_api
+            ? `<div class="radar-slot" id="radar-slot"></div>`
+            : this._radarOpen && src
             ? `<div class="radar ${cam.attributes.map ? "is-map" : ""}"><canvas id="radar-canvas" data-src="${esc(src)}" data-map="${cam.attributes.map ? "1" : ""}" role="img" aria-label="${esc(t(this._hass, "radar"))}"></canvas>
                 <div class="radar-legend">${LEVELS.map((l) => `<span><i style="background:${l.color}"></i>${esc(levelLabel(this._hass, l.key, true))}</span>`).join("")}</div></div>`
             : ""
@@ -496,6 +509,14 @@ class RainTodayCard extends HTMLElement {
   _bind(nowcast) {
     const root = this.shadowRoot;
     this._paintRadar();
+    const slot = root.getElementById("radar-slot");
+    const camId = this._cameraId();
+    if (slot && camId) {
+      this._viewer ||= new RadarViewer(this);
+      this._viewer.mount(slot, this._hass.states[camId]);
+    } else {
+      this._viewer?.pause();
+    }
     root.getElementById("radar-toggle")?.addEventListener("click", () => {
       this._radarOpen = !this._radarOpen;
       this._render();
@@ -524,17 +545,219 @@ class RainTodayCard extends HTMLElement {
       sub.textContent = mins === 0 ? t(hass, "now") : `${fmtTime(hass, p.time)} · +${mins} ${t(hass, "minutes")}`;
       root.querySelectorAll(".bar.active").forEach((b) => b.classList.remove("active"));
       root.querySelector(`.bar[data-i="${i}"]`)?.classList.add("active");
+      this._viewer?.preview(p.time);
     };
     const hide = () => {
       cursor.classList.remove("on");
       headline.textContent = base.title;
       sub.textContent = base.sub;
       root.querySelectorAll(".bar.active").forEach((b) => b.classList.remove("active"));
+      this._viewer?.endPreview();
     };
     chart.addEventListener("pointermove", show);
     chart.addEventListener("pointerdown", show);
     chart.addEventListener("pointerleave", hide);
     chart.addEventListener("pointerup", (ev) => ev.pointerType !== "mouse" && setTimeout(hide, 1200));
+  }
+}
+
+
+// ---------------------------------------------------------------------------
+// Interactive radar map with timeline (Leaflet, bundled with the integration)
+// ---------------------------------------------------------------------------
+
+const STATIC_BASE = new URL(".", import.meta.url).pathname.replace(/\/$/, "");
+const PLAY_ICON = '<svg viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>';
+const PAUSE_ICON = '<svg viewBox="0 0 24 24"><rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/></svg>';
+
+class RadarViewer {
+  constructor(card) {
+    this.card = card;
+    this.frames = [];
+    this.layers = new Map();
+    this.index = -1;
+    this.playing = false;
+    this.version = null;
+    this.ready = null;
+    this.host = document.createElement("div");
+    this.host.className = "rviewer";
+    this.host.innerHTML = `
+      <link rel="stylesheet" href="${STATIC_BASE}/vendor/leaflet.css">
+      <div class="rv-stage">
+        <div class="rv-map"></div>
+        <div class="rv-badge"></div>
+        <div class="rv-legend"></div>
+      </div>
+      <div class="rv-timeline">
+        <button class="rv-play" type="button"></button>
+        <div class="rv-track">
+          <div class="rv-zone"></div>
+          <input class="rv-range" type="range" min="0" max="0" step="1" value="0">
+          <div class="rv-ticks"></div>
+        </div>
+      </div>`;
+    this.mapEl = this.host.querySelector(".rv-map");
+    this.badge = this.host.querySelector(".rv-badge");
+    this.range = this.host.querySelector(".rv-range");
+    this.playBtn = this.host.querySelector(".rv-play");
+    this.range.addEventListener("input", () => {
+      this.pause();
+      this.show(Number(this.range.value));
+    });
+    this.playBtn.addEventListener("click", () => (this.playing ? this.pause() : this.play()));
+  }
+
+  get hass() {
+    return this.card._hass;
+  }
+
+  mount(slot, cam) {
+    slot.appendChild(this.host);
+    const hass = this.hass;
+    this.host.classList.toggle("dark", !!hass.themes?.darkMode);
+    this.host.querySelector(".rv-legend").innerHTML = LEVELS.map(
+      (l) => `<span><i style="background:${l.color}"></i>${esc(levelLabel(hass, l.key, true))}</span>`,
+    ).join("");
+    this._renderPlay();
+    if (!this.ready) {
+      this.ready = this._init(cam).catch((err) => this._fail(err));
+    } else {
+      requestAnimationFrame(() => this.map?.invalidateSize());
+      if (cam?.attributes.radar_time !== this.version) this.ready = this.ready.then(() => this._refresh(cam)).catch(() => {});
+    }
+  }
+
+  async _init(cam) {
+    const L = await import(`${STATIC_BASE}/vendor/leaflet-src.esm.js`);
+    this.L = L;
+    this.map = L.map(this.mapEl, { zoomControl: true, scrollWheelZoom: false, minZoom: 4, maxZoom: 12, zoomSnap: 0.5 });
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      className: "rv-tiles",
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+    }).addTo(this.map);
+    // Wheel zoom only once the map has been clicked, so the dashboard still scrolls.
+    this.map.on("focus click", () => this.map.scrollWheelZoom.enable());
+    this.map.on("blur", () => this.map.scrollWheelZoom.disable());
+    await this._refresh(cam, true);
+  }
+
+  async _refresh(cam, first = false) {
+    if (!cam?.attributes.frames_api) return;
+    this.version = cam.attributes.radar_time;
+    const L = this.L;
+    const data = await this.hass.callApi("GET", cam.attributes.frames_api);
+    if (first) {
+      this.map.setView(data.center, data.zoom);
+      L.circleMarker(data.center, { radius: 6, color: "#fff", weight: 3, fillColor: "#2563eb", fillOpacity: 1, interactive: false }).addTo(this.map);
+    }
+    const wanted = new Set(data.frames.map((f) => f.path));
+    for (const [path, layer] of this.layers) {
+      if (!wanted.has(path)) {
+        layer.remove();
+        this.layers.delete(path);
+      }
+    }
+    const missing = data.frames.filter((f) => !this.layers.has(f.path));
+    const signed = await Promise.all(
+      missing.map((f) => this.hass.callWS({ type: "auth/sign_path", path: f.path, expires: 7200 })),
+    );
+    missing.forEach((f, i) => {
+      const layer = L.imageOverlay(signed[i].path, data.bounds, { opacity: 0, interactive: false, className: "rv-radar" });
+      layer.addTo(this.map);
+      this.layers.set(f.path, layer);
+    });
+    this.frames = data.frames.map((f) => ({ ...f, time: new Date(f.time) }));
+    this.lastObserved = Math.max(0, this.frames.map((f) => f.forecast).lastIndexOf(false));
+    this._renderTimeline();
+    if (!this.playing && !this.previewing) this.show(this.lastObserved);
+    else this.show(Math.min(this.index, this.frames.length - 1));
+  }
+
+  _renderTimeline() {
+    const n = this.frames.length;
+    const hass = this.hass;
+    this.range.max = String(Math.max(0, n - 1));
+    const pct = (i) => (n > 1 ? (i / (n - 1)) * 100 : 0);
+    const zone = this.host.querySelector(".rv-zone");
+    zone.style.left = `${pct(this.lastObserved)}%`;
+    zone.style.right = "0";
+    const marks = [0, this.lastObserved, n - 1].filter((v, i, a) => a.indexOf(v) === i);
+    this.host.querySelector(".rv-ticks").innerHTML = marks
+      .map((i) => {
+        const label = i === this.lastObserved ? t(hass, "now") : fmtTime(hass, this.frames[i].time);
+        const cls = i === 0 ? "first" : i === n - 1 ? "last" : "mid";
+        return `<span class="${cls}" style="left:${pct(i)}%">${esc(label)}</span>`;
+      })
+      .join("");
+  }
+
+  show(i) {
+    if (!this.frames.length || i < 0) return;
+    i = Math.max(0, Math.min(i, this.frames.length - 1));
+    const prev = this.frames[this.index];
+    if (prev && this.index !== i) this.layers.get(prev.path)?.setOpacity(0);
+    const frame = this.frames[i];
+    this.layers.get(frame.path)?.setOpacity(1);
+    this.index = i;
+    this.range.value = String(i);
+    const hass = this.hass;
+    this.badge.textContent = `${fmtTime(hass, frame.time)} · ${t(hass, frame.forecast ? "predicted" : "observed")}`;
+    this.badge.classList.toggle("is-forecast", frame.forecast);
+  }
+
+  play() {
+    if (!this.frames.length) return;
+    this.playing = true;
+    this._renderPlay();
+    if (this.index >= this.frames.length - 1) this.show(0);
+    let hold = 0;
+    clearInterval(this.timer);
+    this.timer = setInterval(() => {
+      if (this.index >= this.frames.length - 1) {
+        if (++hold < 3) return;
+        hold = 0;
+        this.show(0);
+      } else {
+        this.show(this.index + 1);
+      }
+    }, 550);
+  }
+
+  pause() {
+    this.playing = false;
+    clearInterval(this.timer);
+    this._renderPlay();
+  }
+
+  preview(time) {
+    if (!this.frames.length || this.playing) return;
+    if (!this.previewing) this.before = this.index;
+    this.previewing = true;
+    let best = 0;
+    for (let i = 1; i < this.frames.length; i++) {
+      if (Math.abs(this.frames[i].time - time) < Math.abs(this.frames[best].time - time)) best = i;
+    }
+    this.show(best);
+  }
+
+  endPreview() {
+    if (!this.previewing) return;
+    this.previewing = false;
+    if (!this.playing) this.show(this.before ?? this.lastObserved);
+  }
+
+  _renderPlay() {
+    const hass = this.hass;
+    this.playBtn.innerHTML = this.playing ? PAUSE_ICON : PLAY_ICON;
+    this.playBtn.setAttribute("aria-label", t(hass, this.playing ? "pause" : "play"));
+    this.playBtn.title = t(hass, this.playing ? "pause" : "play");
+  }
+
+  _fail(err) {
+    console.warn("RainToday: interactive radar map unavailable", err);
+    this.host.querySelector(".rv-stage").innerHTML = `<div class="rv-error">${esc(t(this.hass, "map_unavailable"))}</div>`;
+    this.host.querySelector(".rv-timeline").remove();
   }
 }
 
@@ -709,6 +932,72 @@ const STYLES = `
   .radar-legend span { display: inline-flex; align-items: center; gap: 5px; }
   .radar-legend i { width: 8px; height: 8px; border-radius: 50%; }
   @keyframes reveal { from { opacity: 0; transform: translateY(-4px) } to { opacity: 1; transform: none } }
+
+
+  /* interactive radar */
+  .radar-slot { animation: reveal .35s ease; }
+  .rviewer { display: flex; flex-direction: column; gap: 10px; }
+  .rv-stage { position: relative; border-radius: 14px; overflow: hidden; background: var(--rt-surface); isolation: isolate; }
+  .rv-map { height: 320px; background: var(--rt-surface); font-family: inherit; }
+  .rv-tiles { filter: grayscale(.85) brightness(1.03) contrast(.92); }
+  .rviewer.dark .rv-tiles { filter: grayscale(1) invert(1) brightness(.9) contrast(.85); }
+  .rv-radar { opacity: 0; transition: opacity .25s ease; image-rendering: auto; }
+  .rv-badge, .rv-legend {
+    position: absolute; z-index: 500; pointer-events: none;
+    background: color-mix(in srgb, var(--card-background-color, #fff) 82%, transparent); backdrop-filter: blur(8px);
+    color: var(--rt-text); border-radius: 999px; font-size: 12px; font-weight: 600;
+  }
+  .rv-badge { top: 10px; right: 10px; padding: 4px 10px; font-variant-numeric: tabular-nums; }
+  .rv-badge.is-forecast { color: var(--rt-accent); }
+  .rv-legend { left: 10px; bottom: 10px; display: flex; gap: 10px; padding: 5px 10px; font-weight: 500; font-size: 11px; }
+  .rv-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .rv-legend i { width: 8px; height: 8px; border-radius: 50%; }
+  .rv-error { height: 160px; display: grid; place-items: center; color: var(--rt-muted); font-size: 13px; }
+  .rv-stage .leaflet-control-zoom { border: none; box-shadow: 0 1px 4px rgba(0,0,0,.18); border-radius: 10px; overflow: hidden; }
+  .rv-stage .leaflet-control-zoom a {
+    background: color-mix(in srgb, var(--card-background-color, #fff) 90%, transparent); color: var(--rt-text);
+    border-bottom-color: var(--rt-line);
+  }
+  .rv-stage .leaflet-control-attribution {
+    background: color-mix(in srgb, var(--card-background-color, #fff) 75%, transparent); color: var(--rt-muted);
+    font-size: 10px; border-top-left-radius: 6px;
+  }
+  .rv-stage .leaflet-control-attribution a { color: inherit; }
+  .rv-stage .leaflet-container { font: inherit; background: var(--rt-surface); }
+
+  .rv-timeline { display: flex; align-items: center; gap: 12px; padding: 0 2px; }
+  .rv-play {
+    all: unset; cursor: pointer; flex: none; width: 36px; height: 36px; border-radius: 50%;
+    display: grid; place-items: center; background: var(--rt-accent); color: #fff;
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--rt-accent) 40%, transparent); transition: transform .15s;
+  }
+  .rv-play:hover { transform: scale(1.06); }
+  .rv-play:focus-visible { outline: 2px solid var(--rt-accent); outline-offset: 3px; }
+  .rv-play svg { width: 18px; height: 18px; fill: currentColor; }
+  .rv-track { position: relative; flex: 1; height: 36px; }
+  .rv-zone {
+    position: absolute; top: 10px; height: 6px; border-radius: 999px; pointer-events: none;
+    background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--rt-accent) 35%, transparent) 0 4px, transparent 4px 7px);
+  }
+  .rv-range {
+    -webkit-appearance: none; appearance: none; position: absolute; left: 0; right: 0; top: 4px; width: 100%;
+    height: 18px; margin: 0; background: transparent; cursor: pointer;
+  }
+  .rv-range::-webkit-slider-runnable-track { height: 6px; border-radius: 999px; background: var(--rt-line); }
+  .rv-range::-moz-range-track { height: 6px; border-radius: 999px; background: var(--rt-line); }
+  .rv-range::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%;
+    background: var(--card-background-color, #fff); border: 3px solid var(--rt-accent); box-shadow: 0 1px 4px rgba(0,0,0,.2);
+  }
+  .rv-range::-moz-range-thumb {
+    width: 12px; height: 12px; border-radius: 50%; background: var(--card-background-color, #fff);
+    border: 3px solid var(--rt-accent); box-shadow: 0 1px 4px rgba(0,0,0,.2);
+  }
+  .rv-ticks { position: absolute; left: 9px; right: 9px; top: 22px; height: 14px; font-size: 11px; color: var(--rt-muted); font-variant-numeric: tabular-nums; }
+  .rv-ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .rv-ticks span.first { transform: none; }
+  .rv-ticks span.last { transform: translateX(-100%); }
+  .rv-ticks span.mid { font-weight: 600; color: var(--rt-text); }
 
   /* weather */
   .weather {

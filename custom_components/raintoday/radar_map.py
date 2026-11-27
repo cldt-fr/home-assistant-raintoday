@@ -288,3 +288,55 @@ class RadarMapRenderer:
         ImageDraw.Draw(overlay).rounded_rectangle((x - 5, y - 3, x + w + 5, y + h + 5), 4, fill=(255, 255, 255, 190))
         image.alpha_composite(overlay)
         draw.text((x - left, y - top), ATTRIBUTION, fill=(75, 85, 99, 255), font=font)
+
+
+class RadarOverlay:
+    """Radar-only transparent image in Web Mercator, covering the whole product.
+
+    Used as an image overlay on an interactive map. Rendered at a zoom level close
+    to the radar's native resolution; the browser smooths it when zooming in.
+    """
+
+    def __init__(self, product: RadarProduct, *, zoom: int = 7, upsample: int = 2) -> None:
+        self.product = product
+        self.zoom = zoom
+        # The radar grid is upsampled (bilinear) before sampling, for smooth echo edges.
+        self.upsample = upsample
+        self._grid_w = product.width * upsample
+        self._grid_h = product.height * upsample
+        proj = PolarStereographic.from_proj4(product.proj4)
+        x0, y0 = lonlat_to_world(product.north, product.west, zoom)
+        x1, y1 = lonlat_to_world(product.south, product.east, zoom)
+        self.origin_x, self.origin_y = math.floor(x0), math.floor(y0)
+        self.width = math.ceil(x1) - self.origin_x
+        self.height = math.ceil(y1) - self.origin_y
+
+        xs = self.origin_x + np.arange(self.width) + 0.5
+        ys = self.origin_y + np.arange(self.height) + 0.5
+        wx, wy = np.meshgrid(xs, ys)
+        lat, lon = world_to_lonlat(wx, wy, zoom)
+        px, py = proj.forward(lat, lon)
+        col = np.floor((px - product.offset_x) / product.pixel_width_m * upsample).astype(np.int64)
+        row = np.floor((product.offset_y - py) / product.pixel_height_m * upsample).astype(np.int64)
+        valid = (col >= 0) & (col < self._grid_w) & (row >= 0) & (row < self._grid_h)
+        self._index = np.where(valid, row * self._grid_w + col, 0).astype(np.int32)
+        self._valid = valid
+
+        north, west = world_to_lonlat(np.array(self.origin_x, float), np.array(self.origin_y, float), zoom)
+        south, east = world_to_lonlat(
+            np.array(self.origin_x + self.width, float), np.array(self.origin_y + self.height, float), zoom
+        )
+        # Leaflet order: [[south, west], [north, east]]
+        self.bounds = [[float(south), float(west)], [float(north), float(east)]]
+
+    def render(self, radar_jpeg: bytes) -> bytes:
+        image = Image.open(io.BytesIO(radar_jpeg)).convert("L")
+        radar = np.asarray(image.resize((self._grid_w, self._grid_h), Image.Resampling.BILINEAR))
+        values = np.where(self._valid, radar.reshape(-1)[self._index], 0).astype(np.uint8)
+        values[values < THRESHOLD] = 0
+        image = Image.fromarray(values, "P")
+        image.putpalette(LUT[:, :3].reshape(-1).tolist())
+        image.info["transparency"] = bytes(LUT[:, 3].tolist())
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG", optimize=False, compress_level=6, transparency=bytes(LUT[:, 3].tolist()))
+        return buffer.getvalue()

@@ -13,8 +13,19 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
 from .api import RainTodayClient, RainTodayError, pick_radar_product
-from .const import CARD_FILENAME, CARD_URL_BASE, CONF_AREA_ID, CONF_COUNTRY_CODE, CONF_LOCATION_ID, DOMAIN
+from .const import (
+    CARD_FILENAME,
+    CARD_URL_BASE,
+    CONF_AREA_ID,
+    CONF_COUNTRY_CODE,
+    CONF_LOCATION_ID,
+    CONF_RADAR_ZOOM,
+    DEFAULT_RADAR_ZOOM,
+    DOMAIN,
+)
 from .coordinator import RainCoordinator, RainTodayConfigEntry, RainTodayRuntimeData, WeatherCoordinator
+from .radar import RadarService
+from .views import RadarFramesView, RadarOverlayView
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -24,7 +35,10 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Serve the dashboard card and register it in the frontend."""
+    """Serve the dashboard card, register it in the frontend and add the radar endpoints."""
+    if hass.http is not None:
+        hass.http.register_view(RadarFramesView(hass))
+        hass.http.register_view(RadarOverlayView(hass))
     await _async_register_card(hass)
     return True
 
@@ -66,7 +80,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: RainTodayConfigEntry) ->
     except RainTodayError as err:
         _LOGGER.warning("Could not load radar products, radar camera disabled: %s", err)
 
-    entry.runtime_data = RainTodayRuntimeData(client, rain, weather, radar_product)
+    radar = None
+    if radar_product is not None:
+        radar = RadarService(
+            hass,
+            client,
+            radar_product,
+            entry.data[CONF_LATITUDE],
+            entry.data[CONF_LONGITUDE],
+            int(entry.options.get(CONF_RADAR_ZOOM, DEFAULT_RADAR_ZOOM)),
+        )
+    entry.runtime_data = RainTodayRuntimeData(client, rain, weather, radar_product, radar)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     return True
