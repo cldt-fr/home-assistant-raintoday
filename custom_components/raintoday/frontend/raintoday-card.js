@@ -6,7 +6,7 @@
  * Vanilla web component, no build step, no dependencies.
  */
 
-const CARD_VERSION = "0.4.0";
+const CARD_VERSION = "0.4.1";
 
 const I18N = {
   en: {
@@ -634,6 +634,8 @@ class RadarViewer {
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       className: "rv-tiles",
+      // Home Assistant sends "Referrer-Policy: no-referrer"; OpenStreetMap blocks tile requests without a Referer.
+      referrerPolicy: "strict-origin-when-cross-origin",
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
     }).addTo(this.map);
     // Wheel zoom only once the map has been clicked, so the dashboard still scrolls.
